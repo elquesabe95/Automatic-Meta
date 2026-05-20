@@ -1,0 +1,42 @@
+{
+  "name": "meta-studio-pro",
+  "version": "5.0.0",
+  "description": "Meta Studio Pro v5 - 27 nichos virales + 30 estilos + guiones para TODOS los nichos + /video forzado + TTS nativo + Prompt Engine masivo + Subtitulos ASS + Video optimizado",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "install-deps": "npm install",
+    "setup-tts": "pip install edge-tts",
+    "build-win": "electron-builder --win",
+    "build-mac": "electron-builder --mac",
+    "build-linux": "electron-builder --linux"
+  },
+  "build": {
+    "appId": "com.metastudio.pro",
+    "productName": "Meta Studio Pro",
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico"
+    },
+    "mac": {
+      "target": "dmg"
+    },
+    "linux": {
+      "target": "AppImage"
+    }
+  },
+  "dependencies": {
+    "selenium-webdriver": "^4.21.0",
+    "ffmpeg-static": "^5.2.0",
+    "fluent-ffmpeg": "^2.1.3"
+  },
+  "devDependencies": {
+    "electron": "^28.0.0",
+    "electron-builder": "^24.9.1"
+  },
+  "author": "Meta Studio Pro",
+  "license": "MIT"
+}

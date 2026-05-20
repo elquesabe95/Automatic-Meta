@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cesar Studio Suite</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-layout">
+    
+    <!-- ─── MAIN CONTENT ─── -->
+    <main class="main-content">
+      <div class="brand" style="margin-bottom:10px; font-size:1.1rem;">
+        <div class="brand-icon">
+          <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </div>
+        Cesar Studio Suite
+      </div>
+      <div class="header-top" style="display:none;">
+         <div class="status-badge" id="ffmpegStatus">Verificando FFmpeg...</div>
+         <div class="status-badge" id="ttsStatus">Verificando TTS...</div>
+         <div class="status-badge" id="promptStats">Calculando...</div>
+      </div>
+
+      <!-- Paso 1 -->
+      <div class="step-card" id="step1">
+        <div class="step-header">
+          <span class="step-number">1</span>
+          <h2>Conectar con Meta AI</h2>
+        </div>
+        <p class="step-desc">Abre Chrome con Meta AI e inicia sesión. Solo necesitas hacerlo una vez.</p>
+        <div class="step-actions">
+          <button id="openMetaBtn" class="btn-primary">
+            <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+            Abrir Chrome + Meta AI
+          </button>
+          <button class="btn-outline">Inicia sesión en Chrome</button>
+          <span id="metaStatus" class="status-badge" style="display:none;">Desconectado</span>
+        </div>
+        
+        <details class="config-section" id="step2" style="margin-top:20px;">
+          <summary>▶ APIs y Configuración</summary>
+          <div class="config-content">
+            <div class="form-group">
+              <label>Proveedor de IA (guion y prompts):</label>
+              <select id="providerSelect">
+                <option value="openai">OpenAI</option>
+                <option value="cloudflare">Cloudflare</option>
+              </select>
+            </div>
+            <div id="openaiConfig" class="provider-config">
+              <div class="form-group">
+                <label>OpenAI API Key:</label>
+                <input type="password" id="openaiKey" placeholder="sk-..." />
+              </div>
+            </div>
+            <div id="cloudflareConfig" class="provider-config" style="display:none">
+              <div class="form-group">
+                <label>Cloudflare Account ID:</label>
+                <input type="text" id="cloudflareAccountId" placeholder="Account ID" />
+              </div>
+              <div class="form-group">
+                <label>Cloudflare API Token:</label>
+                <input type="password" id="cloudflareToken" placeholder="Token" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Gemini API Key (TTS fallback):</label>
+              <input type="password" id="ttsApiKey" placeholder="AIza... — opcional si TTS nativo funciona" />
+              <p class="hint"><a href="#" id="getGeminiKey">Obtener key gratis</a></p>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Paso 2 -->
+      <div class="step-card" id="step3">
+        <div class="step-header">
+          <span class="step-number">2</span>
+          <h2>Estilo y Nicho</h2>
+        </div>
+        <div class="form-row">
+          <div class="form-group half">
+            <label>Estilo visual:</label>
+            <select id="styleSelect"></select>
+            <p id="styleDescription" class="hint"></p>
+          </div>
+          <div class="form-group half">
+            <label>Nicho:</label>
+            <select id="nicheSelect"></select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Paso 3 -->
+      <div class="step-card" id="step4">
+        <div class="step-header">
+          <span class="step-number">3</span>
+          <h2>Prompts</h2>
+        </div>
+        <div class="form-group">
+          <label>Duración objetivo del video:</label>
+          <select id="targetDuration">
+            <option value="60">~1 minuto — 12 escenas × 5s (monetizable mínimo)</option>
+            <option value="90" selected>~1.5 minutos — 18 escenas × 5s (recomendado)</option>
+            <option value="120">~2 minutos — 24 escenas × 5s (historias largas)</option>
+            <option value="180">~3 minutos — 36 escenas × 5s (documentales)</option>
+            <option value="240">~4 minutos — 48 escenas × 5s (épico)</option>
+            <option value="auto">Auto — Calculado según guion o cantidad de prompts</option>
+          </select>
+          <p class="hint" id="sceneEstimate">La IA calcula las escenas necesarias automáticamente</p>
+        </div>
+        <div class="form-group">
+          <label>Tema personalizado (opcional):</label>
+          <div style="display:flex; gap:10px;">
+            <input type="text" id="customTopic" placeholder="Ej: Mejores momentos de Alejandro Magno, 10 datos..." style="flex:1;" />
+            <button id="generateCustomScriptBtn" class="btn-secondary">Generar Guion</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <textarea id="promptList" rows="2" placeholder="Escribe tus prompts aquí, uno por línea..."></textarea>
+          <div class="prompt-actions" style="margin-top:12px; display:flex; gap:10px;">
+            <button id="generatePromptsBtn" class="btn-secondary">
+              <svg viewBox="0 0 24 24"><path d="M12 2L9 9l-7 3 7 3 3 7 3-7 7-3-7-3-3-7z"/></svg>
+              Generar con IA
+            </button>
+            <button id="generateMassiveBtn" class="btn-secondary" style="color:var(--purple);">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              Generar Masivos (Sin API)
+            </button>
+            <button id="importPromptsBtn" class="btn-secondary">📄 Importar .txt</button>
+          </div>
+          <p id="generationStatus" class="hint" style="margin-top:10px;"></p>
+          <p id="promptCount" class="hint" style="margin-top:4px;">0 prompts generados</p>
+        </div>
+      </div>
+
+      <!-- Paso 4 -->
+      <div class="step-card" id="step5">
+        <div class="step-header">
+          <span class="step-number">4</span>
+          <h2>Narración y Subtítulos</h2>
+        </div>
+        <div class="form-row">
+          <div class="half">
+            <h3 class="sub-title">Narración TTS</h3>
+            <div class="checkbox-group" style="flex-direction:column; gap:8px;">
+              <label class="checkbox-label"><input type="checkbox" id="enableNarration" checked /> Narración automática</label>
+              <label class="checkbox-label"><input type="checkbox" id="useNativeTTS" checked /> TTS Nativo (sin API, gratis)</label>
+            </div>
+            <div class="form-row" style="margin-top:16px;">
+              <div class="form-group half">
+                <label>Voz TTS:</label>
+                 <select id="ttsVoice">
+                   <optgroup label="Voces de Gemini (Requiere API Key)">
+                     <option value="Aoede" selected>Aoede (Gemini)</option>
+                     <option value="Charon">Charon (Gemini)</option>
+                     <option value="Fenrir">Fenrir (Gemini)</option>
+                     <option value="Kore">Kore (Gemini)</option>
+                     <option value="Puck">Puck (Gemini)</option>
+                     <option value="Zephyr">Zephyr (Gemini)</option>
+                     <option value="Lyra">Lyra (Gemini)</option>
+                     <option value="Nova">Nova (Gemini)</option>
+                     <option value="Orbit">Orbit (Gemini)</option>
+                   </optgroup>
+                   <optgroup label="Voces Nativas (Gratis / Sin API)">
+                     <option value="es-MX-JorgeNeural">Jorge (México, Masculino)</option>
+                     <option value="es-MX-DaliaNeural">Dalia (México, Femenino)</option>
+                     <option value="es-MX-GERARDO-NEURAL">Gerardo (México, Masculino)</option>
+                     <option value="es-ES-AlvaroNeural">Álvaro (España, Masculino)</option>
+                     <option value="es-ES-ElviraNeural">Elvira (España, Femenino)</option>
+                   </optgroup>
+                   <optgroup label="Voces de TikTok">
+                     <option value="es_mx_002">TikTok Narrador (México)</option>
+                     <option value="es_002">TikTok Narrador (España)</option>
+                   </optgroup>
+                 </select>
+                <button id="previewVoiceBtn" class="btn-tiny" style="margin-top:8px;">Probar</button>
+              </div>
+              <div class="form-group half">
+                <label>Velocidad:</label>
+                <select id="ttsRate">
+                  <option value="-20%">Lenta</option>
+                  <option value="+0%" selected>Normal</option>
+                  <option value="+10%">Rápida</option>
+                </select>
+              </div>
+            </div>
+            <p class="hint" id="ttsMethodInfo">Verificando TTS...</p>
+          </div>
+          
+          <div class="half" style="border-left:1px solid var(--border-light); padding-left:20px;">
+            <h3 class="sub-title">Subtítulos</h3>
+            <div class="checkbox-group" style="flex-direction:column; gap:8px;">
+              <label class="checkbox-label"><input type="checkbox" id="enableSubtitles" checked /> Subtítulos quemados</label>
+              <label class="checkbox-label"><input type="checkbox" id="animateSubtitles" checked /> Animación palabra por palabra</label>
+            </div>
+            <div class="form-group" style="margin-top:16px;">
+              <label>Estilo de subtítulos:</label>
+              <select id="subtitleStyle">
+                <option value="horror_red">Horror Rojo</option>
+                <option value="viral">Viral Shorts</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Tamaño de subtítulos:</label>
+              <div class="form-row" style="align-items:center;">
+                <input type="range" id="subtitleSize" min="16" max="72" value="38" style="flex:1" />
+                <span id="subtitleSizeLabel" class="count-badge">72px</span>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Posición vertical:</label>
+              <div class="form-row" style="align-items:center;">
+                <input type="range" id="subtitlePosition" min="30" max="400" value="120" style="flex:1" />
+                <span id="subtitlePositionLabel" class="count-badge">333</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Paso 5 -->
+      <div class="step-card" id="step6">
+        <div class="step-header">
+          <span class="step-number">5</span>
+          <h2>Opciones de Producción</h2>
+        </div>
+        <div class="form-row">
+          <div class="form-group half">
+            <label>Modo:</label>
+            <select id="modeSelect">
+              <option value="video">Video (siempre usa /video)</option>
+              <option value="hybrid">Híbrido (Flow + Meta)</option>
+              <option value="image">Imagen</option>
+            </select>
+            
+            <div id="hybridFolderConfig" style="display:none; margin-top:10px;">
+              <label>Carpeta de imágenes (Flow):</label>
+              <div style="display:flex; gap:10px;">
+                <input type="text" id="hybridFolderPath" placeholder="C:\Ruta\A\Imagenes\Flow" style="flex:1;">
+                <button id="selectHybridFolderBtn" class="btn-secondary">Seleccionar</button>
+              </div>
+              <p class="hint">Las imágenes deben llamarse: scene_01.png, etc.</p>
+            </div>
+          </div>
+          <div class="half">
+            <div class="checkbox-group" style="flex-direction:column; gap:8px; margin-top:24px;">
+              <label class="checkbox-label"><input type="checkbox" id="combineVideos" checked /> Unir todos los clips en un solo video</label>
+              <label class="checkbox-label"><input type="checkbox" id="kenBurns" checked /> Ken Burns effect (zoom + paneo dinámico)</label>
+              <label class="checkbox-label"><input type="checkbox" id="autoRefresh" checked /> Auto-refrescar Meta AI</label>
+            </div>
+          </div>
+        </div>
+        <div class="form-row" style="margin-top:16px;">
+          <div class="form-group half">
+            <label>Espera entre prompts (seg):</label>
+            <input type="number" id="waitTime" value="8" />
+          </div>
+          <div class="form-group half">
+            <label>Reintentos si falla:</label>
+            <select id="maxRetries">
+              <option value="3" selected>3 reintentos</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+    </main>
+
+    <!-- ─── RIGHT SIDEBAR ─── -->
+    <aside class="sidebar-right">
+      <div class="panel">
+        <h3>Resumen de Producción</h3>
+        <ul class="summary-list">
+          <li><span>Conexión: Meta AI lista</span> <span class="check">✔</span></li>
+          <li><span>Estilo: Documental</span> <span class="check">✔</span></li>
+          <li><span>Nicho: Psicología Oscura</span> <span class="check">✔</span></li>
+          <li><span>Duración: ~1 min (12 escenas × 5s)</span> <span class="check">✔</span></li>
+          <li><span>Narración: Jorge (MX, M) - Normal</span> <span class="check">✔</span></li>
+          <li><span>Subtítulos: Horror Rojo (72px)</span> <span class="check">✔</span></li>
+          <li><span>Modo: Video</span> <span class="check">✔</span></li>
+          <li><span>Reintentos: 3</span> <span class="check">✔</span></li>
+        </ul>
+      </div>
+
+      <div class="panel">
+        <h3>Control de Producción</h3>
+        <button id="startBtn" class="btn-start">
+          <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          Iniciar Producción
+        </button>
+        <div style="display:flex; align-items:center; gap:12px; margin-bottom:16px;">
+          <span style="color:var(--text-secondary); font-size:0.8rem;">Cantidad:</span>
+          <select id="sequenceCount" style="flex:1;">
+            <option value="1" selected>1 video</option>
+            <option value="2">2 videos</option>
+            <option value="5">5 videos</option>
+            <option value="all">Todos los prompts</option>
+          </select>
+        </div>
+        <button id="stopBtn" class="btn-stop" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="2"><circle cx="12" cy="12" r="10"/></svg>
+          Detener
+        </button>
+        <div style="display:flex; gap:12px;">
+          <button id="openFolderBtn" class="btn-secondary" style="flex:1;">
+            <svg viewBox="0 0 24 24"><path d="M4 4h6l2 2h8v12H4z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            Videos
+          </button>
+          <button id="openLogBtn" class="btn-secondary" style="flex:1;">📄 Log</button>
+        </div>
+      </div>
+
+      <div class="panel" style="flex:1; display:flex; flex-direction:column; padding:0; background:var(--bg-app); overflow:hidden;">
+        <div class="console-header" style="padding:16px; border-bottom:1px solid var(--border);">
+          <h3 style="margin:0; font-size:0.85rem; color:var(--accent);">Log de producción</h3>
+          <button id="clearLogBtn" class="btn-tiny">Limpiar</button>
+        </div>
+        <div id="consoleOutput" class="console-output" style="padding:16px; flex:1;"></div>
+      </div>
+    </aside>
+
+  </div>
+
+  <!-- ─── FOOTER BAR ─── -->
+  <div class="footer-bar">
+    <div style="display:flex; gap:20px;">
+      <span>Proyecto actual: &nbsp;<strong style="color:var(--text-primary);">Sin título</strong></span>
+      <span>Escenas totales: &nbsp;<strong style="color:var(--text-primary);" id="footerTotalScenes">12</strong></span>
+      <span id="memoryStats" style="cursor:pointer; color:var(--text-primary);" title="Click para ver detalles">🧠 Memoria: cargando...</span>
+    </div>
+    
+    <div class="progress-container">
+      <span>Progreso general:</span>
+      <div class="progress-bar">
+        <div id="progressFill" class="progress-fill"></div>
+      </div>
+      <span id="statusText" style="color:var(--text-primary); font-weight:600;">0%</span>
+    </div>
+
+    <div style="display:flex; gap:20px;">
+      <span>Tiempo estimado: &nbsp;<strong style="color:var(--text-primary);">00:00:00</strong></span>
+      <span>Tiempo transcurrido: &nbsp;<strong style="color:var(--text-primary);">00:00:00</strong></span>
+    </div>
+  </div>
+
+  <!-- Hidden elements for app.js functionality -->
+  <input type="file" id="fileInput" accept=".txt" style="display:none" />
+  
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

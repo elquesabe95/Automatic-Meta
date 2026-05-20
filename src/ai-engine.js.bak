@@ -1,0 +1,448 @@
+// src/ai-engine.js — Motor de IA: OpenAI, Cloudflare, Gemini TTS
+// v5.0 — Fix: matching robusto de nichos via ID, videoPromptTemplate,
+//         generación de guiones para TODOS los nichos,
+//         prompts optimizados para VIDEO (no imagen) en Meta AI
+
+// Node.js 18+ tiene fetch nativo — no se necesita node-fetch
+
+// ─── Importar configuracion de nichos ─────────────────────
+const stylesData = require('./styles-data');
+const { CATEGORY_CONFIG, getCategoryForNiche, getRecommendedStyle, getNicheMeta, getVideoPromptTemplate, NICHOS } = stylesData;
+
+// ─── SISTEMA DE VARIABILIDAD ─────────────────────────────
+const VARIETY = {
+  bunker_tipos: ['bunker subterraneo familiar','refugio subterraneo de emergencia','bunker de supervivencia moderno','refugio blindado subterraneo','bunker subterraneo de lujo','bunker underground minimalista','refugio antiaereo convertido','bunker de acero prefabricado','refugio subterraneo autosustentable','bunker underground tipo hobbit'],
+  bunker_terrenos: ['patio trasero amplio con cesped verde','terreno arido con tierra roja','jardin de campo con arboles alrededor','parcela rural con vista a montanas','solar urbano con edificios de fondo','campo abierto con cielo despejado','terreno con pendiente natural','finca con bosque circundante','lote baldio en zona semiurbana','terreno nevado en zona fria'],
+  bunker_materiales: ['hormigon reforzado con varillas de acero','paneles de acero galvanizado prefabricado','bloques de hormigon armado artesanal','estructura modular de contenedores','hormigon proyectado con fibra de vidrio','losas de hormigon postensado','paredes de piedra con nucleo de acero','sistema ICF de bloques aislantes','hormigon con impermeabilizante cristalino','modulos prefabricados de fibrocemento'],
+  bunker_extras: ['panel solar en superficie','pozo de agua propio','ventilacion forzada con filtros HEPA','generador diesel de reserva','sistema de comunicaciones por satelite','jardin hidroponico interior','almacen de provisiones para 1 ano','bano completo con ducha','zona de juegos para ninos','biblioteca y sala de estar acogedora'],
+  bunker_angulos: ['vista aerea cenital fija','camara overhead drone fija 45 grados','time-lapse de camara fija lateral','vista desde esquina superior derecha','perspectiva de dron a 30 metros de altura','camara fija frontal a nivel del suelo','vista de satelite simulada','angulo de camara de seguridad fija'],
+  skeleton_escenas: ['sentado en un escritorio con taza de cafe','corriendo en cinta de correr con auriculares','acostado en sofa con control de TV','levantando pesas en un gimnasio','cocinando con sarten y delantal','tomando selfie con telefono','meditando en posicion de loto','bailando en una fiesta','leyendo un libro en un sillon','trabajando en computadora con cafe'],
+  skeleton_fondos: ['laboratorio cientifico blanco con equipos','sala de estar moderna y acogedora','fondo degradado azul a blanco','fondo negro dramatico con neon','sala de clases con pizarron','consultorio medico limpio','playa tropical al atardecer','espacio exterior con estrellas','cocina moderna minimalista','biblioteca llena de libros coloridos'],
+  skeleton_efectos: ['rayos X pulsantes en huesos especificos','particulas de calcio flotando alrededor','flechas 3D senalando articulaciones','diagrama anatomico superpuesto','aura energetica de colores frios','microscopio zoom en tejido oseo','contador numerico mostrando datos','comparativa lado a lado antes/despues'],
+  horas_dia: ['amanecer dorado','manana brillante','mediodia con sol alto','tarde calida','atardecer naranja','crepusculo azul','noche estrellada','noche con luna llena'],
+  camaras: ['gran angular cinematografico','teleobjetivo comprimido','plano medio centrado','primer plano dramatico','plano detalle macro','plano secuencia continuo','plano holandes angulado','plano picado desde arriba','plano contrapicado heroico'],
+  iluminaciones: ['luz natural difusa','iluminacion de tres puntos profesional','luz dorada de hora magica','luz dura y contrastada','luz de noche con LEDs azules','luz de tormenta dramatica','luz suave de estudio blanca','contraluz cinematografico']
+};
+
+function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+function pickN(arr, n) {
+  const shuffled = [...arr].sort(() => Math.random() - 0.5);
+  return shuffled.slice(0, n);
+}
+function randInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+
+function genSemilla() {
+  const adjetivos = ['imponente','espectacular','sorprendente','increible','magistral','epico','fascinante','extraordinario','impresionante','asombroso'];
+  const verbos = ['construyendo','excavando','erigiendo','montando','instalando','sellando','terminando','abriendo','revelando','transformando'];
+  return `${pick(adjetivos)} ${pick(verbos)}`;
+}
+
+// ─── LLAMADA A IA ─────────────────────────────────────────
+async function callAI(provider, config, systemPrompt, userPrompt) {
+  if (provider === 'openai') {
+    if (!config.openaiKey) throw new Error('Falta API Key de OpenAI');
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${config.openaiKey}` },
+      body: JSON.stringify({
+        model: 'gpt-4o-mini',
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt }
+        ],
+        temperature: 0.85
+      })
+    });
+    const d = await r.json();
+    if (d.error) throw new Error('OpenAI: ' + d.error.message);
+    return d.choices[0].message.content;
+
+  } else if (provider === 'cloudflare') {
+    if (!config.cloudflareAccountId || !config.cloudflareToken) throw new Error('Faltan credenciales de Cloudflare');
+    const modelId = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+    const r = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${config.cloudflareAccountId}/ai/run/${modelId}`,
+      {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${config.cloudflareToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt }
+          ],
+          max_tokens: 2000
+        })
+      }
+    );
+    const d = await r.json();
+    if (!d.success) throw new Error('Cloudflare: ' + (d.errors?.[0]?.message || 'Error desconocido'));
+    return d.result.response || d.result;
+  }
+  throw new Error('Proveedor no soportado');
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  PIPELINE MAESTRO: GUION LINEAL — Ahora soporta TODOS los nichos via ID
+// ═══════════════════════════════════════════════════════════════════════════════
+
+async function generateFullScript(prompts, style, niche, provider, config) {
+  const numEscenas = Array.isArray(prompts) ? prompts.length : 1;
+  const listaPrompts = Array.isArray(prompts) ? prompts : [prompts];
+  const temaGeneral = listaPrompts[0];
+  const fasesTexto = listaPrompts.map((p, i) => `Escena ${i + 1}: ${p}`).join('\n');
+
+  // ── Detectar tipo de nicho via ID matching robusto ──
+  const nicheMeta = getNicheMeta(niche);
+  const nicheName = nicheMeta?.name || niche;
+  const catConfig = nicheMeta ? getCategoryForNiche(niche) : getCategoryForNiche(niche);
+  const nicheData = nicheMeta ? NICHOS[nicheName] : null;
+
+  const isBunkerStyle = style && (style.toLowerCase().includes('bunker') || style.toLowerCase().includes('time-lapse construccion') || style.toLowerCase().includes('timelapse'));
+  const isSkeletonStyle = style && style.toLowerCase().includes('skeleton');
+  const isNaturaleza = catConfig === CATEGORY_CONFIG.naturaleza;
+  const isConstruccion = catConfig === CATEGORY_CONFIG.construccion;
+
+  const system1 = `Eres un guionista viral de YouTube Shorts. Crea guiones LINEALES y PROGRESIVOS.
+Responde SOLO con JSON valido, sin texto extra, sin backticks.`;
+
+  // ── Personaje segun categoria ──
+  let personajeField;
+  if (isBunkerStyle) {
+    personajeField = `"personaje_principal": "none — no human character, construction workers in yellow vests and helmets, multiple workers"`;
+  } else if (isSkeletonStyle) {
+    personajeField = `"personaje_principal": "A single photorealistic 3D skeleton character, clean white bones, expressive, in different poses per scene"`;
+  } else if (isNaturaleza) {
+    personajeField = `"personaje_principal": "none — focus on nature and wildlife, no human characters needed, animals and landscapes are the protagonists"`;
+  } else {
+    personajeField = `"personaje_principal": "Comienza OBLIGATORIAMENTE con '1man, male,' o '1woman, female,' + edad, rasgos, ropa, accesorio"`;
+  }
+
+  // ── Narracion segun categoria ──
+  const narracionTip = catConfig.narrationStyle
+    ? `Estilo de narracion: ${catConfig.narrationStyle}`
+    : 'La narracion es emocionante y hace avanzar la historia.';
+
+  const user1 = `Crea un guion maestro para un video de YouTube Shorts sobre: "${temaGeneral}"
+Nicho: ${nicheName}
+Estilo visual: ${style}
+
+${narracionTip}
+
+Las ${numEscenas} escenas YA ESTAN DEFINIDAS en orden cronologico EXACTO. No cambies su orden:
+${fasesTexto}
+
+Escribe la narracion de cada escena segun su fase. Cada narracion: max 18 palabras (ritmo rapido).
+
+Devuelve este JSON (${numEscenas} escenas, exactamente):
+{
+  "titulo": "titulo del video (max 60 chars)",
+  "narracion_completa": "narracion completa en espanol, todas las escenas seguidas, ritmo rapido",
+  ${personajeField},
+  "escenas": [
+    {
+      "numero": 1,
+      "narracion_escena": "narracion corta de esta fase (max 18 palabras)",
+      "descripcion_visual": "descripcion cinematografica detallada de lo que se ve en pantalla con ACCION y MOVIMIENTO"
+    }
+  ]
+}`;
+
+  const res1 = await callAI(provider, config, system1, user1);
+  const guion = JSON.parse(res1.replace(/```json/g, '').replace(/```/g, '').trim());
+
+  // Asegurar numero correcto de escenas
+  if (!guion.escenas || guion.escenas.length !== numEscenas) {
+    if (!guion.escenas) guion.escenas = [];
+    while (guion.escenas.length < numEscenas) {
+      const idx = guion.escenas.length;
+      guion.escenas.push({ numero: idx + 1, narracion_escena: listaPrompts[idx], descripcion_visual: listaPrompts[idx] });
+    }
+    guion.escenas = guion.escenas.slice(0, numEscenas);
+  }
+
+  // ── Construir personaje canonico ──
+  let personajeBase = guion.personaje_principal || '';
+  let personajeCanonico = personajeBase;
+
+  // Solo normalizar personajes humanos (no bunker/skeleton/naturaleza)
+  if (!isBunkerStyle && !isSkeletonStyle && !isNaturaleza) {
+    if (!personajeBase.startsWith('1man,') && !personajeBase.startsWith('1woman,')) {
+      const lowerPB = personajeBase.toLowerCase();
+      const lowerTema = temaGeneral.toLowerCase();
+      if (lowerPB.includes('male') || lowerPB.includes('man') || lowerPB.includes('boy') ||
+          lowerTema.includes('hombre') || lowerTema.includes('chico') || lowerTema.includes('padre')) {
+        personajeCanonico = '1man, male, ' + personajeBase;
+      } else if (lowerPB.includes('female') || lowerPB.includes('woman') || lowerPB.includes('girl') ||
+                 lowerTema.includes('mujer') || lowerTema.includes('chica') || lowerTema.includes('madre')) {
+        personajeCanonico = '1woman, female, ' + personajeBase;
+      } else {
+        personajeCanonico = '1man, male, ' + personajeBase;
+      }
+    }
+  }
+
+  // ── Obtener videoPromptTemplate del nicho ──
+  const videoTemplate = getVideoPromptTemplate(niche);
+
+  // ── Prompts visuales ──
+  const escenasText = guion.escenas.map((e, i) =>
+    `Escena ${e.numero} [FASE: ${listaPrompts[i]}]: ${e.narracion_escena} | Visual: ${e.descripcion_visual}`
+  ).join('\n');
+
+  const system2 = `Eres un experto en prompts para generadores de video IA. Crea prompts EN INGLES ultra-consistentes.
+CRITICO: Los prompts son para GENERACION DE VIDEO. Describe ACCION y MOVIMIENTO en cada prompt.
+Usa verbos de accion como: walking, running, turning, looking, rising, falling, flying, spinning, moving.
+NUNCA generes prompts para imagenes estaticas — siempre describe movimiento cinematico.
+Responde SOLO con JSON valido, sin texto extra, sin backticks.`;
+
+  // ── Reglas segun tipo de contenido ──
+  let promptRules = '';
+  let promptSuffix = 'cinematic quality, smooth camera movement, consistent style, no text, no watermark';
+
+  if (isBunkerStyle) {
+    const bunkerTipo = pick(VARIETY.bunker_tipos);
+    const bunkerTerreno = pick(VARIETY.bunker_terrenos);
+    const bunkerAngulo = pick(VARIETY.bunker_angulos);
+    const bunkerIlum = pick(VARIETY.iluminaciones);
+    promptRules = `REGLAS ESTRICTAS PARA TIME-LAPSE DE BUNKER (${bunkerTipo}):
+1. Camara FIJA: "${bunkerAngulo}" — IDENTICO angulo en TODAS las escenas.
+2. Mismo terreno: "${bunkerTerreno}" — solo cambia el ESTADO de la construccion.
+3. Trabajadores con chalecos amarillos de seguridad y cascos blancos.
+4. Iluminacion: "${bunkerIlum}", consistente entre escenas.
+5. Cada prompt sigue este patron: "${style}, ${bunkerAngulo}, ${bunkerTerreno}, [describe con EXACTITUD lo que se ve en ESTA fase: materiales, herramientas, progreso, trabajadores MOVIEANDOSE], construction workers in yellow vests and white helmets moving and working, ${bunkerIlum}, photorealistic 8K, no text, no watermark"
+6. Manten el mismo ambiente visual en TODOS los prompts — solo varia el progreso de la obra.
+7. DESCRIBE MOVIMIENTO: maquinaria operando, trabajadores caminando, excavadora cavando.`;
+    promptSuffix = `${bunkerAngulo}, photorealistic 8K, no text, no watermark`;
+  } else if (isSkeletonStyle) {
+    promptRules = `REGLAS ESTRICTAS PARA SKELETON SHORTS:
+1. SIEMPRE el mismo esqueleto 3D en TODAS las escenas (misma anatomia, mismas proporciones).
+2. Fondo limpio neutro (blanco, gris suave, o relacionado con la escena educativa).
+3. El esqueleto tiene poses expresivas relacionadas con la accion de la escena.
+4. Iluminacion de estudio consistente, calida, profesional.
+5. DESCRIBE MOVIMIENTO DEL ESQUELETO: caminando, saltando, senalando, girando, etc.
+6. Cada prompt: "${style}, same 3D skeleton character WALKING and GESTURING, [accion especifica con movimiento], clean studio background, warm lighting, educational science style, photorealistic 8K, no text, no watermark"`;
+    promptSuffix = 'clean studio lighting, 3D render photorealistic 8K, no text, no watermark';
+  } else if (isNaturaleza) {
+    promptRules = `REGLAS PARA NATURALEZA Y ANIMALES:
+1. NO incluir personajes humanos. Solo animales, plantas y paisajes.
+2. Cada prompt describe la escena natural con DETALLE cinematografico.
+3. Enfocar en la ACCION del animal o el fenomeno natural — MOVIMIENTO es clave.
+4. Iluminacion natural dramatica (hora dorada, tormenta, etc).
+5. DESCRIBE MOVIMIENTO: animal corriendo, agua fluyendo, viento soplando, nubes moviendose.
+6. Cada prompt: "${style}, [descripcion detallada del animal MOVIEANDOSE o paisaje con movimiento], dramatic natural lighting, nature documentary quality, photorealistic 8K, no text, no watermark"
+7. Los animales deben verse REALES, no cartoon (a menos que el estilo sea Pixar).`;
+    promptSuffix = 'nature documentary quality, photorealistic 8K, no text, no watermark';
+  } else if (isConstruccion && !isBunkerStyle) {
+    const angulo = pick(VARIETY.bunker_angulos);
+    const ilum = pick(VARIETY.iluminaciones);
+    promptRules = `REGLAS PARA TIME-LAPSE DE CONSTRUCCION:
+1. Camara FIJA consistente: "${angulo}" — mismo angulo en todas las escenas.
+2. Mostrar el progreso de la construccion de forma secuencial.
+3. Incluir detalles visuales: maquinaria OPERANDO, herramientas MOVIEANDOSE, materiales, trabajadores caminando.
+4. Iluminacion: "${ilum}", consistente entre escenas.
+5. DESCRIBE MOVIMIENTO: grua moviendose, martillo golpeando, cemento cayendo.
+6. Cada prompt: "${style}, ${angulo}, [descripcion precisa del estado de la construccion con MOVIMIENTO], workers with safety equipment moving and working, ${ilum}, photorealistic 8K, no text, no watermark"`;
+    promptSuffix = `${angulo}, photorealistic 8K, no text, no watermark`;
+  } else {
+    // ── Regla general para todos los demas nichos ──
+    const catPromptStyle = catConfig.promptStyle || '';
+    const catCharacterType = catConfig.characterType || '';
+    const catVisualFocus = catConfig.visualFocus || '';
+
+    // Si tenemos videoPromptTemplate, usarlo como guia
+    const templateHint = videoTemplate
+      ? `\nTEMPLATE DE VIDEO PARA ESTE NICHO (usar como base): "${videoTemplate}"`
+      : '';
+
+    promptRules = `REGLAS PARA ESTE NICHO (${nicheName}):
+
+1. Cada prompt comienza con: "${style}, ${personajeCanonico},"
+2. Luego describe la accion especifica y el entorno (en ingles).
+3. CRITICO: DESCRIBE MOVIMIENTO Y ACCION — esto es para VIDEO no imagenes estaticas.
+4. Usa verbos de accion: walking, running, looking, turning, reaching, opening, discovering, revealing.
+5. Estilo visual: ${catPromptStyle}
+6. Enfoque visual: ${catVisualFocus}
+7. Escenario e iluminacion COHERENTES entre escenas.
+8. Termina con: "${promptSuffix}"
+9. IMPORTANTE: Los prompts son para GENERACION DE VIDEO, describe ACCION y MOVIMIENTO, no solo escenas estaticas.
+10. Incluye movimiento de camara: "slow camera push in", "camera panning", "dolly zoom", etc.${templateHint}`;
+  }
+
+  const user2 = `Crea ${numEscenas} prompts visuales para este video.
+
+${promptRules}
+
+Escenas:
+${escenasText}
+
+Devuelve este JSON con exactamente ${numEscenas} prompts:
+{
+  "prompts": [
+    "prompt completo para escena 1 con ACCION y MOVIMIENTO",
+    "prompt completo para escena 2 con ACCION y MOVIMIENTO"
+  ]
+}`;
+
+  const res2 = await callAI(provider, config, system2, user2);
+  const promptsData = JSON.parse(res2.replace(/```json/g, '').replace(/```/g, '').trim());
+
+  const promptsVisuales = promptsData.prompts || [];
+  while (promptsVisuales.length < numEscenas) {
+    // Fallback: usar videoPromptTemplate si disponible
+    const template = videoTemplate || '';
+    const descVisual = guion.escenas[promptsVisuales.length]?.descripcion_visual || listaPrompts[promptsVisuales.length];
+
+    if (template && !isBunkerStyle && !isSkeletonStyle && !isNaturaleza) {
+      promptsVisuales.push(template.replace('{ACTION}', descVisual));
+    } else if (isNaturaleza) {
+      promptsVisuales.push(`${style}, ${descVisual}, moving and alive, nature documentary quality, cinematic, no text`);
+    } else if (isBunkerStyle || isConstruccion) {
+      promptsVisuales.push(`${style}, ${descVisual}, workers moving and machinery operating, photorealistic 8K, no text`);
+    } else {
+      promptsVisuales.push(`${style}, ${personajeCanonico}, ${descVisual}, walking and moving, cinematic quality, no text`);
+    }
+  }
+
+  // Ensamblar escenas finales
+  const escenasFinales = guion.escenas.map((esc, i) => ({
+    numero: i + 1,
+    narracion_escena: esc.narracion_escena,
+    descripcion_visual: esc.descripcion_visual,
+    prompt_visual: promptsVisuales[i],
+    fase_original: listaPrompts[i]
+  }));
+
+  return {
+    titulo: guion.titulo,
+    narracion: guion.narracion_completa,
+    personaje_canonico: personajeCanonico,
+    escenas: escenasFinales
+  };
+}
+
+// ─── NARRACION CON GEMINI TTS ────────────────────────────
+async function generateNarration(text, apiKey) {
+  if (!apiKey) return null;
+
+  const TTS_MODELS = [
+    'gemini-2.5-flash-preview-tts',
+    'gemini-2.5-pro-preview-tts',
+    'gemini-1.5-flash'
+  ];
+
+  for (const model of TTS_MODELS) {
+    try {
+      const isFlash1_5 = model === 'gemini-1.5-flash';
+      const body = isFlash1_5
+        ? { contents: [{ parts: [{ text: `Narra en espanol con voz clara y dinamica: ${text}` }] }] }
+        : {
+            contents: [{ parts: [{ text }] }],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Aoede' } } }
+            }
+          };
+
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      );
+
+      const d = await r.json();
+      if (d.error) continue;
+
+      const part = d.candidates?.[0]?.content?.parts?.[0];
+      const audioB64 = part?.inlineData?.data || null;
+      if (audioB64) {
+        return Buffer.from(audioB64, 'base64');
+      }
+    } catch (e) {
+      // Probar siguiente modelo
+    }
+  }
+  return null;
+}
+
+// ─── GENERACION DE PROMPTS SIMPLES ──────────────────────
+async function generatePromptsWithAI(provider, config, niche, count, sequential = false) {
+  const system = `Eres un creador de contenido viral de YouTube Shorts. Responde SOLO con los prompts, uno por linea, sin numeracion.`;
+  let user = '';
+
+  // Detectar categoria del nicho via ID matching robusto
+  const nicheMeta = getNicheMeta(niche);
+  const nicheName = nicheMeta?.name || niche;
+  const catConfig = nicheMeta ? getCategoryForNiche(niche) : getCategoryForNiche(niche);
+  const nicheData = nicheMeta ? NICHOS[nicheName] : null;
+
+  const isBunker = niche.includes('Bunker') || niche.includes('bunker') || niche.includes('timelapse_bunker') || niche.includes('construccion_timelapse');
+  const isSkeleton = niche.includes('Skeleton') || niche.includes('skeleton') || niche.includes('Esqueleto') || niche.includes('skeleton_');
+  const isTimelapse = sequential || niche.includes('Time') || niche.includes('lapse') || niche.includes('Construccion') || niche.includes('construccion');
+
+  if (isBunker) {
+    const tipoBunker = pick(VARIETY.bunker_tipos);
+    const terreno = pick(VARIETY.bunker_terrenos);
+    const material = pick(VARIETY.bunker_materiales);
+    const extra = pick(VARIETY.bunker_extras);
+    const angulo = pick(VARIETY.bunker_angulos);
+    const profundidad = randInt(3, 8);
+    const areaM2 = randInt(20, 120);
+    const capPersonas = randInt(4, 20);
+    user = `Crea una secuencia de ${count} fases visuales para un time-lapse de: "${tipoBunker}"
+ESPECIFICACIONES UNICAS DE ESTA SESION:
+- Terreno: ${terreno}
+- Material principal: ${material}
+- Caracteristica especial: ${extra}
+- Profundidad: ${profundidad} metros
+- Area interior: ${areaM2} m2
+- Capacidad: ${capPersonas} personas
+- Camara: ${angulo}
+
+Las fases muestran lo que la CAMARA VE en cada momento (${angulo}).
+Van de terreno vacio a bunker terminado, en orden cronologico ESTRICTO.
+Se ESPECIFICO con los detalles visuales (colores, materiales, equipos, trabajadores MOVIEANDOSE).
+Incluye al menos: excavacion, estructura, sellado, relleno, interior, terminado.
+Responde SOLO con ${count} fases, una por linea, SIN numeracion ni vinetas.`;
+  } else if (isSkeleton) {
+    const escenaSkel = pick(VARIETY.skeleton_escenas);
+    const fondoSkel = pick(VARIETY.skeleton_fondos);
+    const efectoSkel = pick(VARIETY.skeleton_efectos);
+    const temasEvitar = pickN(['alcohol','cafeina','azucar','sal','ayuno','sedentarismo','ejercicio','hidratacion','sueno','estres'], 3).join(', ');
+    user = `Crea ${count} ideas UNICAS y VIRALES para Skeleton Shorts educativos.
+CONTEXTO: el personaje es un esqueleto 3D expresivo que se MUEVE y reacciona a situaciones cotidianas.
+ESCENA DE REFERENCIA HOY: "${escenaSkel}" con fondo "${fondoSkel}" y efecto visual "${efectoSkel}".
+TEMAS A EXPLORAR (escoge angulos frescos, no los mas comunes): ${temasEvitar}
+
+Cada idea es un HOOK de max 12 palabras que genera curiosidad inmediata.
+Formato: pregunta o afirmacion impactante. NUNCA repitas ideas ya vistas.
+Responde SOLO con ${count} ideas, una por linea, SIN numeracion.`;
+  } else if (isTimelapse) {
+    user = `El nicho es "${nicheName}". Crea una SECUENCIA de ${count} fases visuales de UN SOLO proyecto de construccion en orden cronologico ESTRICTO.
+Cada fase = lo que se ve en camara fija en ese momento con MOVIMIENTO (trabajadores operando, maquinaria moviendose). De vacio a terminado.
+Responde SOLO con las ${count} fases, una por linea, en el orden correcto.`;
+  } else {
+    // ── Generacion para todos los demas nichos usando su categoria ──
+    const anguloCam = pick(VARIETY.camaras);
+    const hora = pick(VARIETY.horas_dia);
+    const semilla = genSemilla();
+
+    // Usar el estilo de narracion de la categoria para guiar los prompts
+    const catNarrStyle = catConfig?.narrationStyle || 'emocionante y dinamico';
+
+    user = `Genera ${count} ideas de video viral unicas para YouTube Shorts en el nicho "${nicheName}".
+CATEGORIA: ${catConfig ? Object.entries(CATEGORY_CONFIG).find(([k, v]) => v === catConfig)?.[0] || 'general' : 'general'}
+ESTILO DE NARRACION: ${catNarrStyle}
+VARIANTE DE HOY: enfoca las ideas con perspectiva "${anguloCam}", ambiente de "${hora}", tono "${semilla}".
+
+Cada idea: hook impactante de max 12 palabras. Evita cliches. Se especifico y sorprendente.
+IMPORTANTE: Las ideas deben describir ACCION y MOVIMIENTO, no escenas estaticas.
+Responde SOLO con las ${count} ideas, una por linea, sin numeracion ni vinetas.`;
+  }
+
+  const response = await callAI(provider, config, system, user);
+  return response.split('\n')
+    .map(l => l.replace(/^\d+[.)\-\s]*/, '').replace(/^[-•*]\s*/, '').trim())
+    .filter(Boolean)
+    .slice(0, count);
+}
+
+module.exports = { generateFullScript, generateNarration, generatePromptsWithAI };
